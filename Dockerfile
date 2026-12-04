@@ -20,7 +20,16 @@ VOLUME /usercontent
 RUN groupadd -r runner && useradd -r -g runner runner -d /runner
 RUN chown -R runner:runner /runner
 ENV PORT=8080
+# Version of @osaas/cli installed into the image below and run by
+# docker-entrypoint.sh. This is the single place the version is pinned. The
+# install happens at build time so a container start makes no npm registry call.
+# The npm cache is removed in the same RUN: a cached tarball left under
+# /root/.npm/_cacache makes the maker secret scan reject the image.
 ENV OSAAS_CLI_VERSION=4.35.0
+RUN npm install --global --prefix /usr/local --omit=dev --no-audit --no-fund "@osaas/cli@${OSAAS_CLI_VERSION}" \
+ && test -x /usr/local/bin/osc \
+ && npm cache clean --force \
+ && rm -rf /root/.npm
 ENTRYPOINT [ "/runner/docker-entrypoint.sh" ]
 
 CMD ["node", "/runner/api/server.js"]

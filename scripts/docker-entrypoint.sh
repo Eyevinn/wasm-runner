@@ -171,7 +171,7 @@ if [[ -n "${OSC_ACCESS_TOKEN:-}" && -n "${CONFIG_SVC:-}" ]]; then
   # (keep it that way): under `set -e` a failing `x=$(cmd)` would kill the
   # script before config_exit is read, skipping the [CONFIG] error reporting.
   config_err_file=$(mktemp)
-  config_env_output=$(OSC_ACCESS_TOKEN="${fresh_token:-$OSC_ACCESS_TOKEN}" timeout 60s npx -y "@osaas/cli@${OSAAS_CLI_VERSION:?OSAAS_CLI_VERSION must be set (pinned in the Dockerfile)}" web config-to-env ${OSC_ENV:+--env "$OSC_ENV"} "$CONFIG_SVC" 2>"$config_err_file")
+  config_env_output=$(OSC_ACCESS_TOKEN="${fresh_token:-$OSC_ACCESS_TOKEN}" timeout 60s /usr/local/bin/osc web config-to-env ${OSC_ENV:+--env "$OSC_ENV"} "$CONFIG_SVC" 2>"$config_err_file")
   config_exit=$?
   config_err_output=$(cat "$config_err_file" 2>/dev/null)
   rm -f "$config_err_file"
@@ -192,8 +192,10 @@ if [[ -n "${OSC_ACCESS_TOKEN:-}" && -n "${CONFIG_SVC:-}" ]]; then
       echo "[CONFIG] Config service '$CONFIG_SVC' has no parameters"
     fi
   else
-    if [ $config_exit -eq 124 ]; then
-      echo "[CONFIG] ERROR: Timed out loading config from '$CONFIG_SVC' (exit 124): $(redact_config_log "$config_err_output")" >&2
+    # A CLI that the timeout killed shows up as 124 (GNU timeout), 143 (128+15)
+    # or as a SIGTERM message, depending on the platform's timeout.
+    if [ $config_exit -eq 124 ] || [ $config_exit -eq 143 ] || echo "$config_err_output" | grep -q "signal SIGTERM"; then
+      echo "[CONFIG] ERROR: Timed out loading config from '$CONFIG_SVC' (exit $config_exit): $(redact_config_log "$config_err_output")" >&2
     else
       echo "[CONFIG] ERROR: Failed to load config (exit $config_exit): $(redact_config_log "$config_err_output")" >&2
     fi
