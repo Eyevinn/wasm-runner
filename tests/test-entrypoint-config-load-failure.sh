@@ -1,7 +1,7 @@
 #!/bin/bash
 # Behavioural test for the CONFIG_SVC block of scripts/docker-entrypoint.sh.
 # Extracts the real block (between BEGIN/END CONFIG LOAD markers) and runs it
-# with stub npx/curl on PATH. See Eyevinn/wasm-runner#27.
+# with stub osc/curl on PATH. See Eyevinn/wasm-runner#27.
 
 set -u
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -20,7 +20,9 @@ trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/bin"
 
 # Extract the real config block and append a marker for "reached the run phase"
-sed -n '/^# BEGIN CONFIG LOAD$/,/^# END CONFIG LOAD$/p' "$ENTRYPOINT" > "$WORK/block.sh"
+# The entrypoint calls the CLI by absolute path; point it at the stub.
+sed -n '/^# BEGIN CONFIG LOAD$/,/^# END CONFIG LOAD$/p' "$ENTRYPOINT" | sed "s#/usr/local/bin/osc#$WORK/bin/osc#g" > "$WORK/block.sh"
+grep -q "$WORK/bin/osc" "$WORK/block.sh" || { echo "FAIL: CLI call not found in config block"; exit 1; }
 if [ ! -s "$WORK/block.sh" ]; then
   fail "BEGIN/END CONFIG LOAD markers not found in $ENTRYPOINT"
   exit 1
@@ -66,8 +68,8 @@ chmod +x "$WORK/bin/curl" "$WORK/bin/timeout"
 run_case() {
   local body="$1"
   shift
-  printf '#!/bin/bash\n%s\n' "$body" > "$WORK/bin/npx"
-  chmod +x "$WORK/bin/npx"
+  printf '#!/bin/bash\n%s\n' "$body" > "$WORK/bin/osc"
+  chmod +x "$WORK/bin/osc"
   OUT=$(env -i PATH="$WORK/bin:/usr/bin:/bin:$NODE_DIR" OSAAS_CLI_VERSION=0.0.0 CURL_BODY_LOG="$WORK/curl-body.log" "$@" bash "$WORK/run.sh" 2>&1)
   RC=$?
 }
@@ -175,17 +177,17 @@ else
   fail "empty store (rc=$RC): $OUT"
 fi
 
-# 7. No CONFIG_SVC: block skipped, npx never called
-run_case 'echo "npx called"; exit 1' OSC_ACCESS_TOKEN=tok
-if [ $RC -eq 0 ] && echo "$OUT" | grep -q REACHED_RUN && ! echo "$OUT" | grep -q 'npx called'; then
+# 7. No CONFIG_SVC: block skipped, CLI never called
+run_case 'echo "osc called"; exit 1' OSC_ACCESS_TOKEN=tok
+if [ $RC -eq 0 ] && echo "$OUT" | grep -q REACHED_RUN && ! echo "$OUT" | grep -q 'osc called'; then
   pass "no CONFIG_SVC is unaffected"
 else
   fail "no CONFIG_SVC (rc=$RC): $OUT"
 fi
 
 # 8. CONFIG_SVC without OSC_ACCESS_TOKEN: unchanged (skipped)
-run_case 'echo "npx called"; exit 1' CONFIG_SVC=mystore
-if [ $RC -eq 0 ] && echo "$OUT" | grep -q REACHED_RUN && ! echo "$OUT" | grep -q 'npx called'; then
+run_case 'echo "osc called"; exit 1' CONFIG_SVC=mystore
+if [ $RC -eq 0 ] && echo "$OUT" | grep -q REACHED_RUN && ! echo "$OUT" | grep -q 'osc called'; then
   pass "CONFIG_SVC without token is unaffected"
 else
   fail "CONFIG_SVC without token (rc=$RC): $OUT"
@@ -225,6 +227,38 @@ exchange_failure_case "curl timeout 28" "curl exit 28, code=none" CURL_EXIT=28
 # A 200 without a usable token is a failure, never an empty token
 exchange_failure_case "200 without token" "HTTP 200, code=none" CURL_EXIT=0 CURL_STATUS=200 'CURL_BODY={"expiresIn":3600}'
 exchange_failure_case "200 with non-JSON" "HTTP 200, code=none" CURL_EXIT=0 CURL_STATUS=200 'CURL_BODY=not json'
+
+# 11. A CLI killed by SIGTERM is reported as a timeout and fails the app
+run_case 'kill -TERM $$' "${CFG[@]}"
+if [ $RC -ne 0 ] && ! echo "$OUT" | grep -q REACHED_RUN && echo "$OUT" | grep -q 'Timed out loading config'; then
+  pass "SIGTERM-killed CLI -> timeout reason, fails"
+else
+  fail "SIGTERM-killed CLI (rc=$RC): $OUT"
+fi
+run_case 'echo "npm error signal SIGTERM" >&2; exit 1' "${CFG[@]}"
+if [ $RC -ne 0 ] && ! echo "$OUT" | grep -q REACHED_RUN && echo "$OUT" | grep -q 'Timed out loading config'; then
+  pass "npm SIGTERM message -> timeout reason, fails"
+else
+  fail "npm SIGTERM message (rc=$RC): $OUT"
+fi
+
+# 12. The CLI comes from the image: no npx and no @latest in the entrypoint or any Dockerfile
+if grep -n 'npx\|@latest' "$ENTRYPOINT" "$REPO_ROOT"/Dockerfile* | grep -v '^[^:]*:[0-9]*:[[:space:]]*#' | grep -q .; then
+  fail "npx or @latest still referenced in entrypoint/Dockerfile"
+else
+  pass "no npx and no @latest in entrypoint/Dockerfile"
+fi
+for df in "$REPO_ROOT"/Dockerfile*; do
+  [ "$(grep -c '^ENV OSAAS_CLI_VERSION=' "$df")" = "1" ] && pass "$(basename "$df") pins the version once" || fail "$(basename "$df") must pin the version exactly once"
+  # The install RUN must remove the npm cache in the same layer (a cached tarball
+  # under /root/.npm/_cacache fails the maker secret scan)
+  install_run=$(sed -e ':a' -e '/\\$/N; s/\\\n//; ta' "$df" | grep '^RUN .*npm install --global')
+  if echo "$install_run" | grep -q 'npm cache clean --force' && echo "$install_run" | grep -q 'rm -rf /root/\.npm'; then
+    pass "$(basename "$df") install RUN removes the npm cache"
+  else
+    fail "$(basename "$df") install RUN must run 'npm cache clean --force && rm -rf /root/.npm' in the same layer"
+  fi
+done
 
 if [ $FAILURES -ne 0 ]; then
   echo "$FAILURES test(s) failed"

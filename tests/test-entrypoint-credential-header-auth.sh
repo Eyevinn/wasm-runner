@@ -118,29 +118,22 @@ else
   fail "Dockerfile does not pin OSAAS_CLI_VERSION exactly once"
 fi
 
-NPX_LINE=$(grep 'npx -y' "$ENTRYPOINT" | grep -v '^\s*#')
-STUB_DIR=$(mktemp -d)
-printf '#!/bin/bash\necho "npx-args: $*"\n' >"$STUB_DIR/npx"
-chmod +x "$STUB_DIR/npx"
-CONFIG_SVC=svc
-PINNED=$(sed -n 's/^ENV OSAAS_CLI_VERSION=//p' "$REPO_ROOT/Dockerfile")
-
-# Passing path: the pinned version is the one passed to npx
-OUT=$(PATH="$STUB_DIR:$PATH" OSAAS_CLI_VERSION="$PINNED" bash -c "timeout() { shift; \"\$@\"; }; out=\$($(echo "$NPX_LINE" | sed 's/^ *[a-z_]*=\$(//; s/ 2>[^)]*)$//')); echo \"\$out\"" 2>&1)
-if echo "$OUT" | grep -q "npx-args: -y @osaas/cli@$PINNED web config-to-env"; then
-  pass "entrypoint invokes @osaas/cli@$PINNED"
+# The CLI comes from the image: the entrypoint calls the installed binary by
+# absolute path and the Dockerfile installs it from OSAAS_CLI_VERSION. This
+# replaces the former npx-line assertions (invokes the pinned version, unset
+# OSAAS_CLI_VERSION fails fast), which no longer apply with no npx call.
+if grep -v '^[[:space:]]*#' "$ENTRYPOINT" | grep -q 'timeout 60s /usr/local/bin/osc web config-to-env'; then
+  pass "entrypoint calls the installed /usr/local/bin/osc"
 else
-  fail "entrypoint did not invoke the pinned version: $OUT"
+  fail "entrypoint does not call /usr/local/bin/osc"
 fi
-
-# Rejection path: unset OSAAS_CLI_VERSION fails clearly and does not run npx
-OUT=$(env -u OSAAS_CLI_VERSION PATH="$STUB_DIR:$PATH" bash -c "timeout() { shift; \"\$@\"; }; out=\$($(echo "$NPX_LINE" | sed 's/^ *[a-z_]*=\$(//; s/ 2>[^)]*)$//')); echo \"\$out\"" 2>&1)
-if echo "$OUT" | grep -q 'OSAAS_CLI_VERSION must be set' && ! echo "$OUT" | grep -q 'npx-args'; then
-  pass "unset OSAAS_CLI_VERSION fails clearly"
-else
-  fail "unset OSAAS_CLI_VERSION did not fail clearly: $OUT"
-fi
-rm -rf "$STUB_DIR"
+for df in "$REPO_ROOT"/Dockerfile*; do
+  if grep -q 'npm install --global.*"@osaas/cli@${OSAAS_CLI_VERSION}"' "$df"; then
+    pass "$(basename "$df") installs the CLI from OSAAS_CLI_VERSION"
+  else
+    fail "$(basename "$df") does not install the CLI from OSAAS_CLI_VERSION"
+  fi
+done
 
 if [ "$FAILURES" -eq 0 ]; then
   echo "All checks passed."
