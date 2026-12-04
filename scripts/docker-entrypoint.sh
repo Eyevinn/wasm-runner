@@ -170,23 +170,56 @@ if [[ -n "${OSC_ACCESS_TOKEN:-}" && -n "${CONFIG_SVC:-}" ]]; then
   # Read the exit status on the very next line. This script has no `set -e`
   # (keep it that way): under `set -e` a failing `x=$(cmd)` would kill the
   # script before config_exit is read, skipping the [CONFIG] error reporting.
-  config_err_file=$(mktemp)
-  config_env_output=$(OSC_ACCESS_TOKEN="${fresh_token:-$OSC_ACCESS_TOKEN}" timeout 60s /usr/local/bin/osc web config-to-env ${OSC_ENV:+--env "$OSC_ENV"} "$CONFIG_SVC" 2>"$config_err_file")
-  config_exit=$?
-  config_err_output=$(cat "$config_err_file" 2>/dev/null)
-  rm -f "$config_err_file"
+  # Same shape as web-runner's block: 3 attempts, 60s each, 3s apart. A failed
+  # attempt is a timeout, a non-zero exit, or exit 0 with output that holds no
+  # valid export line. Permanent failures (expired token, 401, not found, 404)
+  # are not retried. Unlike web-runner they are matched on stderr only: stdout
+  # holds decrypted parameter values and is never inspected for error text.
+  # While retrying nothing listens on the app port (this runner has no loading
+  # server); deploy-manager reads a non-answering /healthz as 'unknown', not
+  # 'failed', so the up to ~186s window does not mark the app failed.
+  config_attempt=1
+  config_max_attempts=3
+  while true; do
+    config_err_file=$(mktemp)
+    config_env_output=$(OSC_ACCESS_TOKEN="${fresh_token:-$OSC_ACCESS_TOKEN}" timeout 60s /usr/local/bin/osc web config-to-env ${OSC_ENV:+--env "$OSC_ENV"} "$CONFIG_SVC" 2>"$config_err_file")
+    config_exit=$?
+    config_err_output=$(cat "$config_err_file" 2>/dev/null)
+    rm -f "$config_err_file"
+    config_fail_reason=""
+    if [ $config_exit -eq 124 ] || [ $config_exit -eq 143 ] || echo "$config_err_output" | grep -q "signal SIGTERM"; then
+      config_fail_reason="config-to-env timed out after 60s"
+    elif [ $config_exit -ne 0 ]; then
+      config_fail_reason="exit code $config_exit"
+    elif [ -n "$config_env_output" ] && ! echo "$config_env_output" | grep -q "^export [A-Za-z_][A-Za-z0-9_]*="; then
+      config_fail_reason="config service returned output with no valid export statements"
+    fi
+    if [ -z "$config_fail_reason" ]; then
+      break
+    fi
+    if echo "$config_err_output" | grep -qiE 'expired|unauthorized|401|not found|404'; then
+      break
+    fi
+    if [ $config_attempt -ge $config_max_attempts ]; then
+      break
+    fi
+    echo "[CONFIG] WARNING: Failed to load config (attempt $config_attempt/$config_max_attempts: $config_fail_reason) — retrying in 3s"
+    config_attempt=$((config_attempt + 1))
+    sleep 3
+  done
   if [ $config_exit -eq 0 ]; then
     valid_exports=$(echo "$config_env_output" | grep "^export [A-Za-z_][A-Za-z0-9_]*=")
     if [ -n "$valid_exports" ]; then
       eval "$valid_exports"
       var_count=$(echo "$valid_exports" | wc -l | tr -d ' ')
-      echo "[CONFIG] Loaded $var_count environment variable(s)"
+      echo "[CONFIG] Loaded $var_count environment variable(s) — available at runtime"
     elif [ -n "$config_env_output" ]; then
       # Never print the output itself: it holds decrypted parameter values.
       # Names only (tenant-chosen keys), enough to see which key is invalid.
       rejected_lines=$(echo "$config_env_output" | grep -c "^export " || true)
       rejected_names=$(echo "$config_env_output" | sed -n 's/^export \([^= ]*\)=.*/\1/p' | head -n 10 | cut -c1-64 | tr '\n' ' ')
       echo "[CONFIG] ERROR: Config service '$CONFIG_SVC' returned output with no valid environment variables ($rejected_lines export line(s) rejected, names: ${rejected_names:-none}; values not logged)" >&2
+      echo "[CONFIG] Not starting the application without its configuration." >&2
       exit 1
     else
       echo "[CONFIG] Config service '$CONFIG_SVC' has no parameters"
@@ -200,8 +233,10 @@ if [[ -n "${OSC_ACCESS_TOKEN:-}" && -n "${CONFIG_SVC:-}" ]]; then
       echo "[CONFIG] ERROR: Failed to load config (exit $config_exit): $(redact_config_log "$config_err_output")" >&2
     fi
     if echo "$config_err_output" | grep -qiE 'expired|unauthorized|401'; then
+      echo "[CONFIG] Action required: Your OSC_ACCESS_TOKEN may have expired." >&2
       echo "[CONFIG] Use the 'refresh-app-config' MCP tool to issue a fresh token." >&2
     fi
+    echo "[CONFIG] Not starting the application without its configuration." >&2
     exit "$config_exit"
   fi
 fi
