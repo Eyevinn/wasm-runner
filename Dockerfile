@@ -26,7 +26,7 @@ ENV PORT=8080
 # The npm cache is removed in the same RUN: a cached tarball left under
 # /root/.npm/_cacache makes the maker secret scan reject the image.
 ENV OSAAS_CLI_VERSION=4.35.0
-RUN npm install --global --omit=dev --no-audit --no-fund "@osaas/cli@${OSAAS_CLI_VERSION}" \
+RUN npm install --global --prefix /usr/local --omit=dev --no-audit --no-fund "@osaas/cli@${OSAAS_CLI_VERSION}" \
  && test -x /usr/local/bin/osc \
  && npm cache clean --force \
  && rm -rf /root/.npm

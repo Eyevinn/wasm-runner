@@ -133,6 +133,11 @@ for df in "$REPO_ROOT"/Dockerfile*; do
   else
     fail "$(basename "$df") does not install the CLI from OSAAS_CLI_VERSION"
   fi
+  if grep -q -- 'npm install --global --prefix /usr/local ' "$df"; then
+    pass "$(basename "$df") installs with --prefix /usr/local (matches /usr/local/bin/osc)"
+  else
+    fail "$(basename "$df") must install with --prefix /usr/local"
+  fi
 done
 
 if [ "$FAILURES" -eq 0 ]; then

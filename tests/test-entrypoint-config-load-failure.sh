@@ -258,6 +258,13 @@ for df in "$REPO_ROOT"/Dockerfile*; do
   else
     fail "$(basename "$df") install RUN must run 'npm cache clean --force && rm -rf /root/.npm' in the same layer"
   fi
+  # NodeSource node has npm prefix /usr, so the install must pin --prefix /usr/local
+  # for the entrypoint's absolute /usr/local/bin/osc to exist
+  if echo "$install_run" | grep -q -- '--prefix /usr/local'; then
+    pass "$(basename "$df") install RUN pins --prefix /usr/local"
+  else
+    fail "$(basename "$df") install RUN must pass --prefix /usr/local"
+  fi
 done
 
 if [ $FAILURES -ne 0 ]; then
