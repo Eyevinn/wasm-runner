@@ -62,7 +62,9 @@ STUB
 printf '#!/bin/bash\nexit 127\n' > "$WORK/bin/jq"
 chmod +x "$WORK/bin/jq"
 printf '#!/bin/bash\nshift\nexec "$@"\n' > "$WORK/bin/timeout"
-chmod +x "$WORK/bin/curl" "$WORK/bin/timeout"
+# The retry loop sleeps 3s between attempts; the stub keeps the test fast.
+printf '#!/bin/bash\nexit 0\n' > "$WORK/bin/sleep"
+chmod +x "$WORK/bin/curl" "$WORK/bin/timeout" "$WORK/bin/sleep"
 
 # usage: run_case <stub-body> [env assignments...]; sets OUT, RC
 run_case() {
@@ -240,6 +242,57 @@ if [ $RC -ne 0 ] && ! echo "$OUT" | grep -q REACHED_RUN && echo "$OUT" | grep -q
   pass "npm SIGTERM message -> timeout reason, fails"
 else
   fail "npm SIGTERM message (rc=$RC): $OUT"
+fi
+
+# 11b. Retry loop. The stub counts its calls in $WORK/calls.
+calls() { cat "$WORK/calls" 2>/dev/null | wc -l | tr -d ' '; }
+COUNT='echo x >> "$CALLS"'
+
+# Fails once, then succeeds: retry warning, then Loaded with the runtime suffix
+rm -f "$WORK/calls"
+run_case "$COUNT; if [ \$(wc -l < \"\$CALLS\") -lt 2 ]; then exit 1; fi; echo 'export FOO=bar'" "${CFG[@]}" CALLS="$WORK/calls"
+if [ $RC -eq 0 ] && [ "$(calls)" = 2 ] && echo "$OUT" | grep -qF '[CONFIG] WARNING: Failed to load config (attempt 1/3: exit code 1) — retrying in 3s' \
+  && echo "$OUT" | grep -qF 'Loaded 1 environment variable(s) — available at runtime' && echo "$OUT" | grep -q 'FOO=bar'; then
+  pass "fails once then succeeds: retried, loaded"
+else
+  fail "retry then success (rc=$RC calls=$(calls)): $OUT"
+fi
+
+# A 401 on stderr is permanent: exactly one call, hint printed
+rm -f "$WORK/calls"
+run_case "$COUNT; echo '401 Unauthorized' >&2; exit 1" "${CFG[@]}" CALLS="$WORK/calls"
+if [ $RC -eq 1 ] && [ "$(calls)" = 1 ] && echo "$OUT" | grep -q 'refresh-app-config' && echo "$OUT" | grep -q 'Action required' \
+  && echo "$OUT" | grep -q 'Not starting the application without its configuration'; then
+  pass "401 on stderr is not retried"
+else
+  fail "401 no retry (rc=$RC calls=$(calls)): $OUT"
+fi
+
+# Always times out: exactly 3 calls, exit code unchanged
+rm -f "$WORK/calls"
+run_case "$COUNT; exit 124" "${CFG[@]}" CALLS="$WORK/calls"
+if [ $RC -eq 124 ] && [ "$(calls)" = 3 ] && echo "$OUT" | grep -q 'attempt 2/3' && echo "$OUT" | grep -q 'Timed out' && ! echo "$OUT" | grep -q REACHED_RUN; then
+  pass "persistent timeout: 3 attempts, exit code unchanged"
+else
+  fail "persistent timeout (rc=$RC calls=$(calls)): $OUT"
+fi
+
+# A 401 only on stdout with a failing exit is still retried and never logged
+rm -f "$WORK/calls"
+run_case "$COUNT; echo \"export X='401 S3CR3T-canary'\"; exit 2" "${CFG[@]}" CALLS="$WORK/calls"
+if [ $RC -eq 2 ] && [ "$(calls)" = 3 ] && ! echo "$OUT" | grep -q 'S3CR3T-canary'; then
+  pass "stdout-only 401 is retried and not logged"
+else
+  fail "stdout 401 (rc=$RC calls=$(calls)): $OUT"
+fi
+
+# Exit 0 with garbled output is retried, then fails as before
+rm -f "$WORK/calls"
+run_case "$COUNT; echo garbled" "${CFG[@]}" CALLS="$WORK/calls"
+if [ $RC -eq 1 ] && [ "$(calls)" = 3 ] && echo "$OUT" | grep -q 'no valid environment variables'; then
+  pass "garbled output retried then fails"
+else
+  fail "garbled retry (rc=$RC calls=$(calls)): $OUT"
 fi
 
 # 12. The CLI comes from the image: no npx and no @latest in the entrypoint or any Dockerfile
