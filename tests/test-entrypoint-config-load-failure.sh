@@ -295,6 +295,32 @@ else
   fail "garbled retry (rc=$RC calls=$(calls)): $OUT"
 fi
 
+# 11c. Restart recovery (Eyevinn/web-runner#85). A failed load exits non-zero and the
+# kubelet restarts the container, which reruns the entrypoint from the top: a fresh
+# process (each run_case is one, with env -i) that must pick up a recovered store.
+# The stub's store answers 503 (5xx-style, not a permanent class) until $STORE_UP exists.
+STORE='echo x >> "$CALLS"; if [ -e "$STORE_UP" ]; then echo "export FOO=bar"; exit 0; fi; echo "HTTP 503 Service Unavailable" >&2; exit 2'
+rm -f "$WORK/calls" "$WORK/store_up"
+run_case "$STORE" "${CFG[@]}" CALLS="$WORK/calls" STORE_UP="$WORK/store_up"
+if [ $RC -eq 2 ] && [ "$(calls)" = 3 ] && echo "$OUT" | grep -q 'attempt 2/3' \
+  && echo "$OUT" | grep -q 'Not starting the application without its configuration' && ! echo "$OUT" | grep -q REACHED_RUN; then
+  pass "5xx-style failure is retried (3 attempts), then exits non-zero before the run phase"
+else
+  fail "5xx store down (rc=$RC calls=$(calls)): $OUT"
+fi
+
+# Restart: same block, store recovered, nothing from the first run is read
+touch "$WORK/store_up"
+rm -f "$WORK/calls"
+run_case "$STORE" "${CFG[@]}" CALLS="$WORK/calls" STORE_UP="$WORK/store_up"
+if [ $RC -eq 0 ] && [ "$(calls)" = 1 ] && echo "$OUT" | grep -q REACHED_RUN && echo "$OUT" | grep -q 'FOO=bar' \
+  && echo "$OUT" | grep -q 'Loaded 1 environment variable(s)' \
+  && ! echo "$OUT" | grep -q 'Not starting the application' && ! echo "$OUT" | grep -q 'attempt'; then
+  pass "restart after the store recovers loads the config and reaches the run phase"
+else
+  fail "restart recovery (rc=$RC calls=$(calls)): $OUT"
+fi
+
 # 12. The CLI comes from the image: no npx and no @latest in the entrypoint or any Dockerfile
 if grep -n 'npx\|@latest' "$ENTRYPOINT" "$REPO_ROOT"/Dockerfile* | grep -v '^[^:]*:[0-9]*:[[:space:]]*#' | grep -q .; then
   fail "npx or @latest still referenced in entrypoint/Dockerfile"
