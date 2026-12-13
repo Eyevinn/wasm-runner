@@ -144,8 +144,11 @@ fn main() {
 | `OSC_ACCESS_TOKEN` | No | OSC service access token. Required for config service integration (`CONFIG_SVC`). |
 | `OSC_REFRESH_TOKEN` | No | Set by the runner from the original `OSC_ACCESS_TOKEN` before the token exchange. |
 | `CONFIG_API_KEY` | No | API key for encrypted parameter store. When set alongside `OSC_ACCESS_TOKEN` and `CONFIG_SVC`, secret parameters are decrypted before being injected as environment variables. |
+| `CORS_ALLOWED_ORIGINS` | No | Comma-separated list of origins (for example `https://app.example.com`) that may read responses from a browser. |
 
 \* Exactly one of `WASM_URL`, `GITHUB_URL`, or `GIT_URL` must be provided.
+
+CORS policy: the runner answers any origin with `Access-Control-Allow-Origin: *` and never sends `Access-Control-Allow-Credentials`, unless `CORS_ALLOWED_ORIGINS` lists origins, in which case only those get CORS headers (an invalid value stops the start).
 
 ## Updating the runtimes
 
