@@ -97,7 +97,7 @@ if [[ ! -z "$GIT_URL" ]]; then
 
   write_commit_info /usercontent
 
-  # Find .wasm file in repo (WASI _start entry point is called by wasmedge by default)
+  # Find .wasm file in repo (core modules run on wasmedge via the WASI _start entry point, components on wasmtime; the API picks the runtime per request)
   WASM_FILE=$(find /usercontent -name "*.wasm" -type f ! -path "/usercontent/.git/*" | head -1)
   if [ -z "$WASM_FILE" ]; then
     echo "No .wasm file found in repository. Exiting."
