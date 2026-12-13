@@ -1,14 +1,17 @@
 # wasm-runner
 
-Docker container that downloads a WASM compiled file and running using [wasmedge](https://github.com/WasmEdge/WasmEdge) runtime. Available as an open web service in [Eyevinn Open Source Cloud](https://docs.osaas.io/osaas.wiki/Service%3A-WASM-Runner.html).
+Docker container that downloads a WASM compiled file and running it on the [WasmEdge](https://github.com/WasmEdge/WasmEdge) runtime (core modules) or the [Wasmtime](https://github.com/bytecodealliance/wasmtime) runtime (components). Available as an open web service in [Eyevinn Open Source Cloud](https://docs.osaas.io/osaas.wiki/Service%3A-WASM-Runner.html).
 
 [![Badge OSC](https://img.shields.io/badge/Evaluate-24243B?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMjQiIGhlaWdodD0iMjQiIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPGNpcmNsZSBjeD0iMTIiIGN5PSIxMiIgcj0iMTIiIGZpbGw9InVybCgjcGFpbnQwX2xpbmVhcl8yODIxXzMxNjcyKSIvPgo8Y2lyY2xlIGN4PSIxMiIgY3k9IjEyIiByPSI3IiBzdHJva2U9ImJsYWNrIiBzdHJva2Utd2lkdGg9IjIiLz4KPGRlZnM%2BCjxsaW5lYXJHcmFkaWVudCBpZD0icGFpbnQwX2xpbmVhcl8yODIxXzMxNjcyIiB4MT0iMTIiIHkxPSIwIiB4Mj0iMTIiIHkyPSIyNCIgZ3JhZGllbnRVbml0cz0idXNlclNwYWNlT25Vc2UiPgo8c3RvcCBzdG9wLWNvbG9yPSIjQzE4M0ZGIi8%2BCjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzREQzlGRiIvPgo8L2xpbmVhckdyYWRpZW50Pgo8L2RlZnM%2BCjwvc3ZnPgo%3D)](https://app.osaas.io/browse/eyevinn-wasm-runner?create=1&utm_source=github&utm_medium=readme&utm_campaign=wasm-runner)
 
 ## Supported WASM modules
 
-The runner starts `wasmedge` once per HTTP request, so the module must be a core WebAssembly module built for WASI preview 1 that exports `_start`. Rust (`wasm32-wasip1`), TinyGo (`-target wasm32-wasip1`) and C/C++ with a WASI SDK all produce such a module.
+The runner starts the module once per HTTP request and chooses the runtime from the module itself:
 
-Not supported are Spin (Fermyon) applications and any module that exports `wasi:http/incoming-handler`, WebAssembly components (Component Model, WASI preview 2), and in-container build steps. Spin is built on Wasmtime and has a different entry point, so a Spin build does not run here.
+- A core WebAssembly module built for WASI preview 1 that exports `_start` runs on WasmEdge. Rust (`wasm32-wasip1`), TinyGo (`-target wasm32-wasip1`) and C/C++ with a WASI SDK all produce such a module.
+- A WASI preview 2 command component (it exports `wasi:cli/run`, for example Rust built for `wasm32-wasip2`) runs on Wasmtime.
+
+Spin (Fermyon) applications, components that export `wasi:http/incoming-handler`, and in-container build steps are not supported. Spin has a different entry point, so a Spin build does not run here.
 
 The runner does not turn a failed start into an error status. It always answers 200 with whatever the module wrote to stdout.
 
@@ -35,6 +38,13 @@ Compile to wasm:
 ```
 % rustup target add wasm32-wasip1
 % rustc main.rs --target wasm32-wasip1
+```
+
+To build a WASI preview 2 command component instead:
+
+```
+% rustup target add wasm32-wasip2
+% rustc main.rs --target wasm32-wasip2
 ```
 
 Upload `main.wasm` to a bucket for download and then run the container providing the URL to the WASM file:
@@ -74,7 +84,7 @@ You can specify a branch using a URL fragment:
   wasm-runner:local
 ```
 
-The entrypoint will clone the repository, find the first `.wasm` file, and run it. The WASM module is expected to follow the [WASI](https://wasi.dev/) convention and export a `_start` entry point (the default for `wasmedge`).
+The entrypoint will clone the repository, find the first `.wasm` file, and run it. The WASM module is expected to follow the [WASI](https://wasi.dev/) convention and export a `_start` entry point (core modules, run by `wasmedge`) or be a WASI preview 2 command component (run by `wasmtime`).
 
 The WASM application `main.wasm` can now be invoked through the HTTP server on port 8080. Provides these endpoints:
 

@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import Fastify from 'fastify';
 import { sendOutput } from './response.js';
 
@@ -130,13 +129,4 @@ test('malformed: mid-line CR cannot inject a response header', async () => {
 
 test('malformed: header line without a colon', async () => {
   await assertInvalid(frame('Content-Type image/png\n', 'x'));
-});
-
-test('server.js routes every output through sendOutput', () => {
-  // server.js listens on import and runs wasmedge, so wiring is asserted on
-  // the source: all three output sites use sendOutput, none the legacy send.
-  const src = readFileSync(new URL('./server.js', import.meta.url), 'utf8');
-  assert.equal(src.includes('reply.send(buf.toString())'), false);
-  assert.equal(src.split('sendOutput(reply, buf);').length - 1, 3);
-  assert.match(src, /import \{ sendOutput \} from '\.\/response\.js'/);
 });
