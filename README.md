@@ -147,6 +147,32 @@ fn main() {
 
 \* Exactly one of `WASM_URL`, `GITHUB_URL`, or `GIT_URL` must be provided.
 
+## Updating the runtimes
+
+The image installs two runtimes. Both versions are pinned in the `Dockerfile`
+(`WASMTIME_VERSION`, `WASMEDGE_VERSION`) and a build fails when a check does
+not hold.
+
+**Wasmtime.** Stay on a long-term support (LTS) line (36 and 48 at the time of
+writing, see https://docs.wasmtime.dev/stability-release.html). To bump:
+
+1. Pick the newest patch release of the LTS line and read the advisories at
+   https://github.com/bytecodealliance/wasmtime/security/advisories.
+2. Read the digests of the two Linux archives:
+   `gh api repos/bytecodealliance/wasmtime/releases/tags/v<V> --jq '.assets[]|{name,digest}'`
+   (the release publishes no `SHA256SUMS`). Use `wasmtime-v<V>-x86_64-linux.tar.xz`
+   and `wasmtime-v<V>-aarch64-linux.tar.xz`.
+3. Update `PINNED_VERSION`, `SHA256_X86_64` and `SHA256_AARCH64` in
+   `scripts/install-wasmtime.sh` and `WASMTIME_VERSION` in the `Dockerfile`.
+4. Run `tests/test-runtimes-real.sh` and `tests/test-image.sh`.
+
+**WasmEdge.** To bump, set `WASMEDGE_VERSION` in the `Dockerfile` to the new
+release tag. The install script at a tag fetches `install.py` from `master`
+unless `INSTALL_PY_URL` is set, so the `Dockerfile` sets it to the same tag. The
+build step fails unless `/runner/bin/wasmedge --version` contains the pinned
+version. Check that `-v <tag>` is still accepted by `utils/install.sh` at the
+new tag, then run the two test scripts above.
+
 ## Contributing
 
 See [CONTRIBUTING](CONTRIBUTING.md)
