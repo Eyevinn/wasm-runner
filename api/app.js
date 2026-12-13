@@ -10,11 +10,12 @@ export function buildApp({
   binDir = '/runner/bin',
   wasmPath = '/usercontent/main.wasm',
   logger = true,
+  // Array of allowed origins; undefined keeps the default of any origin.
+  corsAllowedOrigins = undefined,
 } = {}) {
   const fastify = Fastify({ logger });
   fastify.register(cors, {
-    origin: '*',
-    credentials: true,
+    origin: corsAllowedOrigins && corsAllowedOrigins.length > 0 ? corsAllowedOrigins : '*',
   });
 
   async function _runWasm(reqBody) {
