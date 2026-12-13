@@ -32,7 +32,7 @@ RUN /runner/install-wasmtime.sh "${WASMTIME_VERSION}" /runner
 ENV XDG_CACHE_HOME=/runner/.cache
 COPY ./api ./api
 RUN cd /runner/api && \
-  npm install --unsafe-perm
+  npm ci
 VOLUME /usercontent
 RUN groupadd -r runner && useradd -r -g runner runner -d /runner
 RUN chown -R runner:runner /runner
