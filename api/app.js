@@ -75,24 +75,37 @@ export function buildApp({
     });
   }
 
+  // Explicit binary path: the body reaches stdin byte for byte, never sniffed.
+  fastify.addContentTypeParser(
+    'application/octet-stream',
+    { parseAs: 'buffer' },
+    (request, body, done) => done(null, body)
+  );
+
   fastify.get('/', async (request, reply) => {
     let buf = await _runWasm();
     sendOutput(reply, buf);
   });
 
+  // Legacy sniff, kept for existing callers: a text/plain body that is an
+  // even number of hex digits is decoded to bytes. Everything else (odd
+  // length, non-hex, octet-stream, no body) is delivered unchanged.
+  function isLegacyHex(body) {
+    return typeof body === 'string' && /^(?:[\da-f]{2})+$/i.test(body);
+  }
+
   fastify.post('/', async (request, reply) => {
-    if (request.body.match(/^[\da-f]+$/i)) {
-      const typedArray = new Uint8Array(
-        request.body.match(/[\da-f]{2}/gi).map(function (h) {
+    const body = request.body;
+    let input = body;
+    if (isLegacyHex(body)) {
+      input = new Uint8Array(
+        body.match(/[\da-f]{2}/gi).map(function (h) {
           return parseInt(h, 16);
         })
       );
-      let buf = await _runWasm(typedArray);
-      sendOutput(reply, buf);
-    } else {
-      let buf = await _runWasm(request.body);
-      sendOutput(reply, buf);
     }
+    let buf = await _runWasm(input);
+    sendOutput(reply, buf);
   });
 
   return fastify;

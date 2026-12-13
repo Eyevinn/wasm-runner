@@ -234,3 +234,74 @@ test('app.js routes every output through sendOutput', async () => {
     await app.close();
   }
 });
+
+test('POST / body handling: octet-stream, odd-length hex, no body', async () => {
+  for (const header of [CORE, COMPONENT]) {
+    const name = header === CORE ? 'wasmedge' : 'wasmtime';
+    const env = setup(header);
+    stubs(env);
+    const app = await mkApp(env, []);
+    const stdin = () => readFileSync(path.join(env.binDir, `${name}.stdin`));
+    const post = (headers, body) => app.inject({ method: 'POST', url: '/', headers, body });
+
+    // Legacy passing path: even-length hex text/plain still decodes to bytes.
+    let res = await post({ 'content-type': 'text/plain' }, '48656c6c6f');
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(stdin(), Buffer.from('Hello'));
+
+    // octet-stream is delivered unchanged, no sniff, even for all-hex text.
+    res = await post({ 'content-type': 'application/octet-stream' }, 'deadbeef');
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(stdin(), Buffer.from('deadbeef'));
+
+    // Bytes that are not valid UTF-8 arrive byte for byte.
+    const bin = Buffer.from([0xff, 0xfe, 0x00, 0x80, 0x41]);
+    res = await post({ 'content-type': 'application/octet-stream' }, bin);
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(stdin(), bin);
+
+    // Odd-length hex text/plain is delivered unchanged.
+    for (const odd of ['abc', '7']) {
+      res = await post({ 'content-type': 'text/plain' }, odd);
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(stdin(), Buffer.from(odd));
+    }
+
+    // No body and no content type: empty stdin, 200.
+    res = await app.inject({ method: 'POST', url: '/' });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body, 'out:');
+    assert.equal(stdin().length, 0);
+    await app.close();
+  }
+});
+
+test('POST / octet-stream keeps the exit and trap paths', async () => {
+  for (const header of [CORE, COMPONENT]) {
+    const env = setup(header);
+    const fail = 'cat > /dev/null\nprintf "partial"\nexit 3';
+    const trap = 'cat > /dev/null\nprintf "before"\nkill -9 $$';
+    stubs(env, { edge: fail, time: fail });
+    let app = await mkApp(env, []);
+    let res = await app.inject({
+      method: 'POST',
+      url: '/',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: Buffer.from([1, 2, 3]),
+    });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body, 'partial');
+    await app.close();
+    stubs(env, { edge: trap, time: trap });
+    app = await mkApp(env, []);
+    res = await app.inject({
+      method: 'POST',
+      url: '/',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: Buffer.from([1, 2, 3]),
+    });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body, 'before');
+    await app.close();
+  }
+});

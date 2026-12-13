@@ -98,6 +98,20 @@ The WASM application `main.wasm` can now be invoked through the HTTP server on p
 Hello, world!
 ```
 
+### Sending a request body
+
+A POST body reaches the application on STDIN as sent, with these rules:
+
+- `Content-Type: application/octet-stream` delivers the body byte for byte. This is the explicit way to send binary input, and also the way to send text that happens to look like hex.
+- Any other content type (for example `text/plain`) delivers the body as sent, except for the legacy rule below.
+- A POST with no body and no `Content-Type` gives the application an empty STDIN, like a GET.
+
+```
+% curl -X POST -H 'Content-Type: application/octet-stream' --data-binary @input.bin http://localhost:8080/
+```
+
+Legacy hex rule: a `text/plain` body that consists only of hex digits (`0-9`, `a-f`, `A-F`) and has an even number of them is decoded to bytes before it reaches STDIN, so `48656c6c6f` arrives as `Hello`. This stays for existing callers. A body with an odd number of hex digits, or with any other character, is delivered unchanged. New callers should use `application/octet-stream` instead of relying on this rule.
+
 ### Binary and non-text responses
 
 By default the runner returns STDOUT as text with `Content-Type: text/plain; charset=utf-8`. A module that needs to return raw bytes with its own content type (for example an image) can opt in by starting STDOUT with a header block:
