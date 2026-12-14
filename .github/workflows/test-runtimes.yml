@@ -1,0 +1,16 @@
+name: Test runtimes
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  real-runtimes:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: cd api && npm ci
+      - run: bash tests/test-runtimes-real.sh
+      - run: bash tests/test-image.sh
