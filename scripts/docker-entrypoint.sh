@@ -21,6 +21,17 @@ git_scrub_stderr() {
   "$@" 2> >(sed -r 's/gh[pso]_[A-Za-z0-9]{20,}/[REDACTED]/g; s/([Bb]asic )[A-Za-z0-9+\/=]{8,}/\1[REDACTED]/g' >&2)
 }
 
+# Check out the requested branch or tag. On failure the start continues on the
+# head that is already checked out, with an ERROR line saying so.
+checkout_ref() {
+  local repo_dir="$1" ref="$2" safe_ref
+  safe_ref=$(printf '%s' "$ref" | sed -r 's/gh[pso]_[A-Za-z0-9]{20,}/[REDACTED]/g; s#://[^/]*@#://[REDACTED]@#g')
+  echo "checking out branch: $safe_ref"
+  # The trailing -- makes git read the value as a ref, never as a file path
+  git_scrub_stderr git -C "$repo_dir" checkout "$ref" -- && return 0
+  echo "ERROR: could not check out the requested branch or tag '$safe_ref'; running $(git -C "$repo_dir" rev-parse --abbrev-ref HEAD 2>/dev/null) at commit $(git -C "$repo_dir" rev-parse HEAD 2>/dev/null) instead"
+}
+
 # Hide a platform-written file from `git status` without touching tracked files.
 exclude_from_git_status() {
   local repo_dir="$1" name="$2" excl
@@ -91,8 +102,7 @@ if [[ ! -z "$GIT_URL" ]]; then
 
   git config --global --add safe.directory /usercontent
   if [[ ! -z "$branch" ]]; then
-    echo "checking out branch: $branch"
-    git -C /usercontent/ checkout "$branch"
+    checkout_ref /usercontent/ "$branch"
   fi
 
   write_commit_info /usercontent

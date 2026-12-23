@@ -75,12 +75,12 @@ For private repositories, provide a GitHub personal access token:
   wasm-runner:local
 ```
 
-You can specify a branch using a URL fragment:
+You can specify a branch or tag using a URL fragment on `GIT_URL` or `GITHUB_URL`. If it cannot be checked out, the runner still starts from the default branch head and logs an `ERROR` line naming the requested ref and the commit that runs instead.
 
 ```
 % docker run --rm \
   -p 8080:8080 \
-  -e GITHUB_URL=https://github.com/<org>/<repo>#<branch> \
+  -e GITHUB_URL=https://github.com/<org>/<repo>#<branch-or-tag> \
   wasm-runner:local
 ```
 
@@ -151,7 +151,7 @@ fn main() {
 | -------- | -------- | ----------- |
 | `WASM_URL` | Yes* | URL to a `.wasm` file to download and run. Mutually exclusive with `GITHUB_URL` / `GIT_URL`. |
 | `GITHUB_URL` | Yes* | URL to a GitHub repository containing a `.wasm` file. Mutually exclusive with `WASM_URL`. Alias for `GIT_URL`. |
-| `GIT_URL` | Yes* | URL to a Git repository containing a `.wasm` file. Supports a branch suffix (`#<branch>`). Mutually exclusive with `WASM_URL`. |
+| `GIT_URL` | Yes* | URL to a Git repository containing a `.wasm` file. Supports a branch or tag suffix (`#<branch-or-tag>`). Mutually exclusive with `WASM_URL`. |
 | `GITHUB_TOKEN` | No | Personal access token for cloning private GitHub repositories. Alias for `GIT_TOKEN`. |
 | `GIT_TOKEN` | No | Personal access token for cloning private Git repositories. |
 | `CONFIG_SVC` | No | Hostname of the OSC parameter store service. When set alongside `OSC_ACCESS_TOKEN`, environment variables are loaded from the config service before the WASM module starts. |
