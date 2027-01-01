@@ -168,13 +168,39 @@ if [[ -n "${OSC_ACCESS_TOKEN:-}" && -n "${CONFIG_SVC:-}" ]]; then
   elif [ $refresh_curl_exit -eq 0 ]; then
     refresh_code=$(node -e 'try{const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(typeof j.code==="string"?j.code:"")}catch(e){}' "$refresh_resp_file" 2>/dev/null)
   fi
+  runner_refusal_cause=""
+  if [ $refresh_curl_exit -eq 0 ] && [ "$refresh_status" = "401" ]; then
+    runner_refusal_cause=$(node -e 'try{const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(typeof j.cause==="string"?j.cause:"")}catch(e){}' "$refresh_resp_file" 2>/dev/null)
+  fi
   rm -f "$refresh_body_file" "$refresh_resp_file"
   if [ -z "$fresh_token" ]; then
     refresh_detail="HTTP ${refresh_status:-none}"
     if [ $refresh_curl_exit -ne 0 ]; then
       refresh_detail="curl exit $refresh_curl_exit"
     fi
-    echo "[CONFIG] WARNING: runner token exchange failed ($refresh_detail, code=${refresh_code:-none}); using the original token"
+    if [ "$runner_refusal_cause" = "invalid" ]; then
+      echo "[CONFIG] WARNING: runner token exchange failed ($refresh_detail); using the original token"
+    else
+      echo "[CONFIG] WARNING: runner token exchange failed ($refresh_detail, code=${refresh_code:-none}); using the original token"
+    fi
+    if [ "$refresh_status" = "401" ]; then
+      case "$refresh_code" in
+        refresh_token_expired|refresh_token_revoked)
+          if [ "$refresh_code" = "refresh_token_revoked" ]; then
+            echo "[CONFIG] ERROR: runner credential refused: it has been revoked." >&2
+          elif [ "$runner_refusal_cause" = "expired" ]; then
+            echo "[CONFIG] ERROR: runner credential refused: it has expired." >&2
+          elif [ "$runner_refusal_cause" = "invalid" ]; then
+            echo "[CONFIG] ERROR: runner credential refused: it failed verification." >&2
+          else
+            echo "[CONFIG] ERROR: runner credential refused." >&2
+          fi
+          if [ -n "${CONFIG_SVC:-}" ]; then
+            echo "[CONFIG] Action required: bind the same parameter store '$CONFIG_SVC' again with the 'update-my-app-config' MCP tool or PATCH /myapps/{appId}/config. A fine-grained access token cannot do this." >&2
+          fi
+          ;;
+      esac
+    fi
   fi
   echo "[CONFIG] Loading environment variables from config service '$CONFIG_SVC'"
   # Read the exit status on the very next line. This script has no `set -e`
@@ -243,8 +269,12 @@ if [[ -n "${OSC_ACCESS_TOKEN:-}" && -n "${CONFIG_SVC:-}" ]]; then
       echo "[CONFIG] ERROR: Failed to load config (exit $config_exit): $(redact_config_log "$config_err_output")" >&2
     fi
     if echo "$config_err_output" | grep -qiE 'expired|unauthorized|401'; then
-      echo "[CONFIG] Action required: Your OSC_ACCESS_TOKEN may have expired." >&2
-      echo "[CONFIG] Use the 'refresh-app-config' MCP tool to issue a fresh token." >&2
+      if [ "${runner_refusal_cause:-}" = "invalid" ]; then
+        echo "[CONFIG] Action required: Your OSC_ACCESS_TOKEN was not accepted." >&2
+      else
+        echo "[CONFIG] Action required: Your OSC_ACCESS_TOKEN may have expired." >&2
+      fi
+      echo "[CONFIG] Action required: bind the same parameter store '$CONFIG_SVC' again with the 'update-my-app-config' MCP tool or PATCH /myapps/{appId}/config. A fine-grained access token cannot do this." >&2
     fi
     echo "[CONFIG] Not starting the application without its configuration." >&2
     exit "$config_exit"
