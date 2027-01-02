@@ -103,10 +103,10 @@ else
   fail "no valid exports (rc=$RC): $OUT"
 fi
 
-# 4. Expired token prints the refresh-app-config hint
+# 4. Expired token prints the update-my-app-config hint
 run_case 'echo "401 Unauthorized: token expired" >&2; exit 1' "${CFG[@]}"
-if [ $RC -ne 0 ] && echo "$OUT" | grep -q "refresh-app-config"; then
-  pass "expired token prints refresh-app-config hint"
+if [ $RC -ne 0 ] && echo "$OUT" | grep -q "update-my-app-config"; then
+  pass "expired token prints update-my-app-config hint"
 else
   fail "expired token hint (rc=$RC): $OUT"
 fi
@@ -122,7 +122,7 @@ fi
 
 # 5a. Failure with a secret on stdout: not logged, hint still driven by stderr
 run_case "echo \"export DB_PASS='S3CR3T-canary'\"; echo 'boom 401 unauthorized' >&2; exit 2" "${CFG[@]}"
-if [ $RC -eq 2 ] && echo "$OUT" | grep -q 'Failed to load config (exit 2)' && echo "$OUT" | grep -q 'refresh-app-config' \
+if [ $RC -eq 2 ] && echo "$OUT" | grep -q 'Failed to load config (exit 2)' && echo "$OUT" | grep -q 'update-my-app-config' \
   && ! echo "$OUT" | grep -q 'S3CR3T-canary'; then
   pass "failure with secret on stdout does not log it"
 else
@@ -165,7 +165,7 @@ fi
 
 # 5f. Stdout must not drive the refresh hint
 run_case "echo \"export X='expired 401'\"; echo boom >&2; exit 2" "${CFG[@]}"
-if [ $RC -eq 2 ] && ! echo "$OUT" | grep -q refresh-app-config && ! echo "$OUT" | grep -q 'expired 401'; then
+if [ $RC -eq 2 ] && ! echo "$OUT" | grep -q update-my-app-config && ! echo "$OUT" | grep -q 'expired 401'; then
   pass "stdout no longer drives the refresh hint"
 else
   fail "hint from stdout (rc=$RC): $OUT"
@@ -261,7 +261,7 @@ fi
 # A 401 on stderr is permanent: exactly one call, hint printed
 rm -f "$WORK/calls"
 run_case "$COUNT; echo '401 Unauthorized' >&2; exit 1" "${CFG[@]}" CALLS="$WORK/calls"
-if [ $RC -eq 1 ] && [ "$(calls)" = 1 ] && echo "$OUT" | grep -q 'refresh-app-config' && echo "$OUT" | grep -q 'Action required' \
+if [ $RC -eq 1 ] && [ "$(calls)" = 1 ] && echo "$OUT" | grep -q 'update-my-app-config' && echo "$OUT" | grep -q 'Action required' \
   && echo "$OUT" | grep -q 'Not starting the application without its configuration'; then
   pass "401 on stderr is not retried"
 else
